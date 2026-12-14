@@ -190,7 +190,7 @@ javascript:(function(){
     }();
   }
 
-  const version = 'v18.4 (Attack Type Unit Icon)';
+  const version = 'v18.2 (Reservations + Coords)';
   let storedVillageList = {};
   const coordinateRegex = /\d{1,3}\|\d{1,3}/g;
 
@@ -413,34 +413,51 @@ javascript:(function(){
   makeWindowInteractive('twAdvancedScannerWin', 'twScannerHeader');
 
   window.scannedEnemyData = [];
+  window.twSelectedSourceCoords = new Set();
 
-  function getAttackTypeUnit(nobleCount) {
-    let n = parseInt(nobleCount, 10) || 0;
-    return n > 0 ? '[unit]snob[/unit]' : '[unit]ram[/unit]';
+  function getAttackKindByNobles(nobleVal) {
+    let noblesCount = parseInt(nobleVal, 10) || 0;
+    return noblesCount > 0 ? '[unit]snob[/unit]' : '[unit]ram[/unit]';
   }
 
-  function getSelectedOwnCoordsSet() {
-    let selectedOwnCoords = new Set();
-    $('#twScanResults .own-village-chk:checked').each(function() {
-      let $row = $(this).closest('[data-vcoord]');
-      let vCoord = $row.attr('data-vcoord');
-      if (vCoord) selectedOwnCoords.add(vCoord);
-    });
-    return selectedOwnCoords;
+  function getSourceCoordFromRow($row) {
+    let vcoord = ($row.attr('data-vcoord') || '').trim();
+    if (vcoord) return vcoord;
+    let m = ($row.text() || '').match(/\d{1,3}\|\d{1,3}/);
+    return m ? m[0] : '';
   }
 
-  function applyUsedOwnVillagesVisibility() {
-    let selectedOwnCoords = getSelectedOwnCoordsSet();
-    $('#twScanResults [data-vcoord]').each(function() {
-      let $row = $(this);
-      let vCoord = $row.attr('data-vcoord');
-      let isCheckedInThisRow = $row.find('.own-village-chk').is(':checked');
+  function syncSelectedSourceCoords(explicitSet) {
+    let selectedSet = explicitSet instanceof Set ? new Set(explicitSet) : new Set();
 
-      if (vCoord && selectedOwnCoords.has(vCoord) && !isCheckedInThisRow) {
-        $row.hide();
-      } else {
-        $row.show();
-      }
+    if (!(explicitSet instanceof Set)) {
+      $('#twScanResults .own-village-chk:checked').each(function() {
+        let $row = $(this).closest('[data-vcoord]');
+        let coord = getSourceCoordFromRow($row);
+        if (coord) selectedSet.add(coord);
+      });
+    }
+
+    window.twSelectedSourceCoords = selectedSet;
+
+    $('#twScanResults > div[data-target-coord]').each(function() {
+      let $block = $(this);
+      $block.find('.own-village-chk').each(function() {
+        let $chk = $(this);
+        let $row = $chk.closest('[data-vcoord]');
+        let coord = getSourceCoordFromRow($row);
+        if (!coord) return;
+
+        let isCheckedHere = $chk.is(':checked');
+        let isTakenInAnotherBlock = selectedSet.has(coord) && !isCheckedHere;
+
+        if (isTakenInAnotherBlock) {
+          $chk.prop('checked', false);
+          $row.hide();
+        } else {
+          $row.show();
+        }
+      });
     });
   }
 
@@ -650,26 +667,14 @@ javascript:(function(){
   });
 
   $('#twScanResults').on('change', '.own-village-chk', function() {
-    let $changedRow = $(this).closest('[data-vcoord]');
-    let vCoord = $changedRow.attr('data-vcoord');
-    let isChecked = $(this).is(':checked');
-
-    if (vCoord) {
-      $('#twScanResults [data-vcoord="' + vCoord + '"]').each(function() {
-        let $otherRow = $(this);
-        if ($otherRow[0] !== $changedRow[0] && !isChecked) {
-          $otherRow.find('.own-village-chk').prop('checked', false);
-        }
-      });
-    }
-    applyUsedOwnVillagesVisibility();
+    syncSelectedSourceCoords();
   });
 
   $('#twSelectAllCheckbox').change(function() {
     let isChecked = $(this).is(':checked');
-    $('#twScanResults').find('.enemy-village-chk, .own-village-chk:visible').prop('checked', isChecked);
+    $('#twScanResults').find('.enemy-village-chk, .own-village-chk').prop('checked', isChecked);
     $('#twSelectEnemiesOnlyChk').prop('checked', isChecked);
-    applyUsedOwnVillagesVisibility();
+    syncSelectedSourceCoords();
   });
 
   $('#twSelectEnemiesOnlyChk').change(function() {
@@ -678,9 +683,11 @@ javascript:(function(){
     if (!isChecked) {
       $('#twSelectAllCheckbox').prop('checked', false);
     }
+    syncSelectedSourceCoords();
   });
 
   $('#twClearInputsBtn').click(function() {
+    window.twSelectedSourceCoords = new Set();
     $('#twEnemyInput').val('');
     $('#twOwnInput').val('');
     $('#twTopLimit').val('3');
@@ -714,15 +721,14 @@ javascript:(function(){
       return;
     }
 
-    let previouslySelectedOwn = new Set();
-    $resBox.find('.own-village-chk:checked').each(function() {
-      let $block = $(this).closest('> div[data-target-coord]');
-      let tCoord = $block.attr('data-target-coord') || '';
-      let vCoord = $(this).closest('[data-vcoord]').attr('data-vcoord') || '';
-      if (tCoord && vCoord) {
-        previouslySelectedOwn.add(`${tCoord}__${vCoord}`);
-      }
+    let previousSelectedCoords = new Set();
+    $('#twScanResults .own-village-chk:checked').each(function() {
+      let coord = getSourceCoordFromRow($(this).closest('[data-vcoord]'));
+      if (coord) previousSelectedCoords.add(coord);
     });
+    if (previousSelectedCoords.size === 0 && window.twSelectedSourceCoords && window.twSelectedSourceCoords.size > 0) {
+      previousSelectedCoords = new Set(window.twSelectedSourceCoords);
+    }
 
     let hideReservations = $('#twHideReservations').is(':checked');
     let nobleSearch = $('#twNobleSearch').is(':checked');
@@ -743,23 +749,9 @@ javascript:(function(){
     }
 
     $resBox.html(outputHtml);
-
-    if (previouslySelectedOwn.size > 0) {
-      $resBox.find('> div[data-target-coord]').each(function() {
-        let $block = $(this);
-        let tCoord = $block.attr('data-target-coord') || '';
-        $block.find('[data-vcoord]').each(function() {
-          let vCoord = $(this).attr('data-vcoord') || '';
-          if (previouslySelectedOwn.has(`${tCoord}__${vCoord}`)) {
-            $(this).find('.own-village-chk').prop('checked', true);
-          }
-        });
-      });
-    }
-
-    applyUsedOwnVillagesVisibility();
     $('#twSelectAllCheckbox').prop('checked', false);
     $('#twSelectEnemiesOnlyChk').prop('checked', false);
+    syncSelectedSourceCoords(previousSelectedCoords);
   }
 
   // Функция точного парсинга войск племени
@@ -864,6 +856,7 @@ javascript:(function(){
 
   // Запуск сканирования
   $('#twStartScanBtn').click(async function(){
+    window.twSelectedSourceCoords = new Set();
     saveStateToStorage();
     let enemyInput = $('#twEnemyInput').val().trim();
     let ownInput = $('#twOwnInput').val().trim();
@@ -1231,12 +1224,12 @@ javascript:(function(){
     let templateText = "Привет! Вот твои цели на добор:";
     
     let tableCode = "[table]\n";
-    tableCode += "[**]Тип[||]Враг[||]куда[||]Игрок[||]откуда[||]Войска[||]ссылка[/**]\n";
+    tableCode += "[**]Враг[||]Тип[||]куда[||]Игрок[||]откуда[||]Войска[||]ссылка[/**]\n";
 
     rowsDataArray.forEach(item => {
-      let typeUnit = getAttackTypeUnit(item.noble);
+      let attackKind = getAttackKindByNobles(item.noble);
       let troopsText = `[Офф:${item.off},Двор:${item.noble}]`;
-      tableCode += `[*]${typeUnit}[|][player]${item.enemy}[/player][|][village]${item.toCoord}[/village][|][player]${item.owner}[/player][|][village]${item.fromCoord}[/village][|]${troopsText}[|][url=${item.rallyUrl}]Rally point[/url]\n`;
+      tableCode += `[*][player]${item.enemy}[/player][|]${attackKind}[|][village]${item.toCoord}[/village][|][player]${item.owner}[/player][|][village]${item.fromCoord}[/village][|]${troopsText}[|][url=${item.rallyUrl}]Rally point[/url]\n`;
     });
     tableCode += "[/table]";
 
@@ -1295,12 +1288,13 @@ javascript:(function(){
               playersMap[ownerName] = [];
             }
 
-            let typeUnit = getAttackTypeUnit(customNoble);
+            let attackKind = getAttackKindByNobles(customNoble);
             let troopsText = `[Офф:${customOff},Двор:${customNoble}]`;
-            let rowLine = `[*]${typeUnit}[|][player]${enemyPlayer}[/player][|][village]${villageCoord}[/village][|][player]${ownerName}[/player][|][village]${fromCoord}[/village][|]${troopsText}[|][url=${rallyUrl}]Rally point[/url]`;
+            let rowLine = `[*][player]${enemyPlayer}[/player][|]${attackKind}[|][village]${villageCoord}[/village][|][player]${ownerName}[/player][|][village]${fromCoord}[/village][|]${troopsText}[|][url=${rallyUrl}]Rally point[/url]`;
             
             playersMap[ownerName].push({
               textLine: rowLine,
+              attackKind: attackKind,
               toCoord: villageCoord,
               enemy: enemyPlayer,
               owner: ownerName,
@@ -1328,11 +1322,12 @@ javascript:(function(){
       plainTextLines.push(`Привет! Вот твои цели для атак:`);
       
       let rowsDataForMail = [];
-      let tableLinesHtml = "[table]\n[**]Тип[||]Враг[||]куда[||]Игрок[||]откуда[||]Войска[||]ссылка[/**]\n";
+      let tableLinesHtml = "[table]\n[**]Враг[||]Тип[||]куда[||]Игрок[||]откуда[||]Войска[||]ссылка[/**]\n";
 
       playersMap[owner].forEach(item => {
         tableLinesHtml += item.textLine + "\n";
         rowsDataForMail.push({
+          attackKind: item.attackKind,
           toCoord: item.toCoord,
           enemy: item.enemy,
           owner: item.owner,
