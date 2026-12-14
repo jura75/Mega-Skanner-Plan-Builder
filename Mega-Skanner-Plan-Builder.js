@@ -190,7 +190,7 @@ javascript:(function(){
     }();
   }
 
-  const version = 'v18.0 (Spoiler Code Wrapper)';
+  const version = 'v18.2 (Reservations + Coords)';
   let storedVillageList = {};
   const coordinateRegex = /\d{1,3}\|\d{1,3}/g;
 
@@ -367,8 +367,12 @@ javascript:(function(){
               </div>
           </div>
 
-          <div style="display:flex; gap:6px; flex-shrink:0;">
+          <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
+              <label title="Выбрать только все деревни врага (без своих и без плана)" style="display:flex; align-items:center; gap:4px; background:#fff8e8; border:1px solid #7d0f0f; padding:5px 8px; border-radius:3px; cursor:pointer; font-weight:bold; color:#7d0f0f; white-space:nowrap; user-select:none;">
+                  <input type="checkbox" id="twSelectEnemiesOnlyChk" style="margin:0; cursor:pointer;"> Все враги
+              </label>
               <button id="twStartScanBtn" style="flex:2; background:#7d0f0f; color:#fff; border:1px solid #4a0606; padding:6px; cursor:pointer; font-weight:bold;">🚀 Запустить сканирование</button>
+              <button id="twCollectEnemyCoordsBtn" style="flex:2; background:#1565c0; color:#fff; border:1px solid #0d47a1; padding:6px; cursor:pointer; font-weight:bold; display:none;">📍 Собрать координаты</button>
               <button id="twMakePlanBtn" style="flex:2; background:#b26a00; color:#fff; border:1px solid #6b3e00; padding:6px; cursor:pointer; font-weight:bold; display:none;">📋 Составить план</button>
               <button id="twCopyTableBtn" style="flex:2; background:#2e7d32; color:#fff; border:1px solid #1b4e1f; padding:6px; cursor:pointer; font-weight:bold; display:none;">📋 Копировать в Таблицы</button>
           </div>
@@ -379,7 +383,7 @@ javascript:(function(){
           </div>
 
           <!-- Окно плана внизу -->
-          <div id="twPlanOutputContainer" style="background:#fffde8; border:1px solid #7d510f; padding:8px; display:none; height:230px; flex-shrink:0; display:flex; flex-direction:column; border-radius:4px;">
+          <div id="twPlanOutputContainer" style="background:#fffde8; border:1px solid #7d510f; padding:8px; display:none; height:230px; flex-shrink:0; flex-direction:column; border-radius:4px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; flex-shrink:0;">
                   <b style="color:#5b3511;">📝 Сформированный план атак (Спойлер + Код):</b>
                   <div style="display:flex; gap:6px;">
@@ -390,6 +394,18 @@ javascript:(function(){
               <div id="twPlanBoxesArea" style="flex-grow:1; overflow-y:auto; background:#fff; border:1px solid #d8c29d; padding:6px;"></div>
               <textarea id="twPlanOutputText" style="display:none;"></textarea>
           </div>
+
+          <!-- Окно собранных координат врага в самом низу -->
+          <div id="twEnemyCoordsContainer" style="background:#eef6ff; border:1px solid #1565c0; padding:8px; display:none; height:130px; flex-shrink:0; flex-direction:column; border-radius:4px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; flex-shrink:0;">
+                  <b style="color:#0d47a1;">📍 Координаты врага (<span id="twEnemyCoordsCount">0</span>):</b>
+                  <div style="display:flex; gap:6px;">
+                      <button id="twCopyEnemyCoordsBtn" style="background:#2e7d32; color:#fff; border:1px solid #1b4e1f; padding:3px 10px; cursor:pointer; font-weight:bold; font-size:10px;">📋 Копировать</button>
+                      <button id="twClearEnemyCoordsBtn" style="background:#d9534f; color:#fff; border:1px solid #b52b27; padding:3px 10px; cursor:pointer; font-weight:bold; font-size:10px;">🗑️ Очистить</button>
+                  </div>
+              </div>
+              <textarea id="twEnemyCoordsText" style="flex-grow:1; width:100%; box-sizing:border-box; resize:none; background:#fff; border:1px solid #90caf9; padding:6px; font-family:monospace; font-size:11px;" placeholder="Здесь появятся выбранные координаты врага..."></textarea>
+          </div>
       </div>
   </div>`;
 
@@ -397,6 +413,186 @@ javascript:(function(){
   makeWindowInteractive('twAdvancedScannerWin', 'twScannerHeader');
 
   window.scannedEnemyData = [];
+
+  function getReservationsBaseUrl() {
+    let sitterParam = typeof window.sitter_id !== 'undefined' && window.sitter_id ? `t=${window.sitter_id}&` : '';
+    let villageParam = game_data.village ? `village=${game_data.village}&` : '';
+    return `${window.location.origin}/game.php?${sitterParam}${villageParam}screen=ally&mode=reservations`;
+  }
+
+  function extractFormPayload($form, extraData = {}) {
+    let payload = {};
+    $form.find('input[name], select[name], textarea[name]').each(function() {
+      let $el = $(this);
+      let name = $el.attr('name');
+      let type = ($el.attr('type') || '').toLowerCase();
+      if (type === 'checkbox' || type === 'radio') {
+        if ($el.is(':checked')) payload[name] = $el.val();
+      } else if ($el.is('select')) {
+        payload[name] = $el.val();
+      } else {
+        payload[name] = $el.val();
+      }
+    });
+    return Object.assign(payload, extraData);
+  }
+
+  function updateScannedItemReservation(coord, isReserved, resTableVal, resTextHtml) {
+    let item = window.scannedEnemyData.find(d => d.coord === coord);
+    if (!item) return;
+
+    item.isReserved = isReserved;
+    item.reservation = resTableVal;
+
+    let $temp = $('<div>').append(item.htmlBlock);
+    let $resPlaceholder = $temp.find('.tw-res-status-box').first();
+    if ($resPlaceholder.length) {
+      $resPlaceholder.html(resTextHtml || '');
+    }
+    item.htmlBlock = $temp.html();
+
+    let $liveBlock = $(`#twScanResults > div[data-target-coord="${coord}"]`).first();
+    if ($liveBlock.length) {
+      $liveBlock.find('.tw-res-status-box').first().html(resTextHtml || '');
+    }
+  }
+
+  window.twReserveVillage = async function(coord, btnEl) {
+    let $btn = $(btnEl);
+    let origText = $btn.text();
+    $btn.prop('disabled', true).text('⏳...');
+
+    try {
+      let baseUrl = getReservationsBaseUrl();
+      let html = await $.get(baseUrl);
+      let $doc = $($.parseHTML(html));
+
+      let $addForm = $doc.find('form').filter(function() {
+        let act = $(this).attr('action') || '';
+        let txt = $(this).text() || '';
+        return act.includes('mode=reservations') || txt.includes('Бронировать') || txt.includes('Забронировать') || $(this).find('input[name*="coord"], textarea[name*="coord"]').length > 0;
+      }).first();
+
+      let postUrl = baseUrl;
+      let payload = {};
+
+      if ($addForm.length) {
+        let act = $addForm.attr('action');
+        if (act) {
+          postUrl = act.startsWith('http') ? act : (window.location.origin + (act.startsWith('/') ? act : '/' + act));
+        }
+        payload = extractFormPayload($addForm);
+      } else if (typeof game_data !== 'undefined' && game_data.csrf) {
+        payload.h = game_data.csrf;
+      }
+
+      let coordKey = 'coords';
+      if ($addForm.length) {
+        let $coordField = $addForm.find('input[name*="coord"], textarea[name*="coord"]').first();
+        if ($coordField.length && $coordField.attr('name')) {
+          coordKey = $coordField.attr('name');
+        }
+      }
+      payload[coordKey] = coord;
+      if (!payload.action) payload.action = 'add';
+
+      await $.post(postUrl, payload);
+
+      let freshHtml = await $.get(baseUrl);
+      let $freshDoc = $($.parseHTML(freshHtml));
+      let foundInfo = null;
+
+      $freshDoc.find('tr[id^="reservation_"], tr').each(function() {
+        let $r = $(this);
+        let rowText = $r.text() || '';
+        if (rowText.includes(coord)) {
+          let tds = $r.find('td');
+          if (tds.length >= 4) {
+            let claimant = (tds.eq(3).text() || game_data.player.name || 'Вы').replace(/\s+/g, ' ').trim();
+            let expires = (tds.eq(4).text() || '').trim();
+            foundInfo = { claimant: claimant, expires: expires };
+            return false;
+          }
+        }
+      });
+
+      let claimantName = foundInfo ? foundInfo.claimant : (game_data.player && game_data.player.name ? game_data.player.name : 'Вы');
+      let expiresStr = foundInfo && foundInfo.expires ? ` до ${foundInfo.expires}` : '';
+      let resTextHtml = ` <b style="color:red;">[🔒 Бронь: ${claimantName}${expiresStr}]</b>`;
+      let resTableVal = `Забронирован: ${claimantName}${expiresStr}`;
+
+      updateScannedItemReservation(coord, true, resTableVal, resTextHtml);
+      $btn.prop('disabled', false).text(origText);
+    } catch (e) {
+      console.error('Ошибка постановки брони:', e);
+      alert('❌ Не удалось поставить бронь. Проверьте права племени или откройте вкладку Бронирование.');
+      $btn.prop('disabled', false).text(origText);
+    }
+  };
+
+  window.twUnreserveVillage = async function(coord, btnEl) {
+    let $btn = $(btnEl);
+    let origText = $btn.text();
+    $btn.prop('disabled', true).text('⏳...');
+
+    try {
+      let baseUrl = getReservationsBaseUrl();
+      let html = await $.get(baseUrl);
+      let $doc = $($.parseHTML(html));
+
+      let targetCancelUrl = '';
+      let $targetForm = null;
+
+      $doc.find('tr[id^="reservation_"], tr').each(function() {
+        let $r = $(this);
+        let rowText = $r.text() || '';
+        if (rowText.includes(coord)) {
+          let $link = $r.find('a[href*="action=cancel"], a[href*="cancel"], a[href*="delete"]').first();
+          if ($link.length) {
+            let href = $link.attr('href');
+            targetCancelUrl = href.startsWith('http') ? href : (window.location.origin + (href.startsWith('/') ? href : '/' + href));
+            return false;
+          }
+          let $frm = $r.find('form').first();
+          if ($frm.length) {
+            $targetForm = $frm;
+            return false;
+          }
+        }
+      });
+
+      if (!$targetForm) {
+        $doc.find('form').each(function() {
+          let fText = $(this).text() || '';
+          let fHtml = $(this).html() || '';
+          if (fText.includes(coord) || fHtml.includes(coord)) {
+            $targetForm = $(this);
+            return false;
+          }
+        });
+      }
+
+      if (targetCancelUrl) {
+        await $.get(targetCancelUrl);
+      } else if ($targetForm && $targetForm.length) {
+        let act = $targetForm.attr('action');
+        let postUrl = act ? (act.startsWith('http') ? act : (window.location.origin + (act.startsWith('/') ? act : '/' + act))) : baseUrl;
+        let payload = extractFormPayload($targetForm);
+        await $.post(postUrl, payload);
+      } else {
+        alert(`⚠️ Бронь для деревни (${coord}) на странице броней не найдена.`);
+        $btn.prop('disabled', false).text(origText);
+        return;
+      }
+
+      updateScannedItemReservation(coord, false, 'Свободна', '');
+      $btn.prop('disabled', false).text(origText);
+    } catch (e) {
+      console.error('Ошибка снятия брони:', e);
+      alert('❌ Не удалось снять бронь. Возможно, бронь принадлежит другому игроку.');
+      $btn.prop('disabled', false).text(origText);
+    }
+  };
 
   function saveStateToStorage() {
     localStorage.setItem(`tw_scanner_enemy_${game_data.world}`, $('#twEnemyInput').val());
@@ -426,6 +622,15 @@ javascript:(function(){
   $('#twSelectAllCheckbox').change(function() {
     let isChecked = $(this).is(':checked');
     $('#twScanResults').find('.enemy-village-chk, .own-village-chk').prop('checked', isChecked);
+    $('#twSelectEnemiesOnlyChk').prop('checked', isChecked);
+  });
+
+  $('#twSelectEnemiesOnlyChk').change(function() {
+    let isChecked = $(this).is(':checked');
+    $('#twScanResults').find('.enemy-village-chk').prop('checked', isChecked);
+    if (!isChecked) {
+      $('#twSelectAllCheckbox').prop('checked', false);
+    }
   });
 
   $('#twClearInputsBtn').click(function() {
@@ -445,10 +650,14 @@ javascript:(function(){
     $('#twFilterNoble').prop('checked', false);
     $('#twMinNobles').val('1');
     $('#twSelectAllCheckbox').prop('checked', false);
+    $('#twSelectEnemiesOnlyChk').prop('checked', false);
     localStorage.clear();
     $('#twScanResults').html('Настройки очищены.');
-    $('#twMakePlanBtn, #twCopyTableBtn').hide();
+    $('#twCollectEnemyCoordsBtn, #twMakePlanBtn, #twCopyTableBtn').hide();
     $('#twPlanOutputContainer').hide();
+    $('#twEnemyCoordsText').val('');
+    $('#twEnemyCoordsCount').text('0');
+    $('#twEnemyCoordsContainer').hide();
   });
 
   function renderScanResults() {
@@ -478,6 +687,7 @@ javascript:(function(){
 
     $resBox.html(outputHtml);
     $('#twSelectAllCheckbox').prop('checked', false);
+    $('#twSelectEnemiesOnlyChk').prop('checked', false);
   }
 
   // Функция точного парсинга войск племени
@@ -609,8 +819,9 @@ javascript:(function(){
     let $resBox = $('#twScanResults');
     
     $resBox.html('🔄 Загрузка данных с сервера игры и парсинг войск...');
-    $('#twMakePlanBtn, #twCopyTableBtn').hide();
+    $('#twCollectEnemyCoordsBtn, #twMakePlanBtn, #twCopyTableBtn').hide();
     $('#twPlanOutputContainer').hide();
+    $('#twEnemyCoordsContainer').hide();
     window.scannedEnemyData = [];
 
     let mapBase = location.origin + '/map/';
@@ -761,14 +972,18 @@ javascript:(function(){
         let villageInfoUrl = `${game_data.link_base_pure}info_village&id=${ev.id}`;
 
         let blockHtml = `<div style="border-bottom:1px solid #c1a264; padding:6px 0; margin-bottom:6px;" data-target-coord="${ev.coord}">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
               <label style="cursor:pointer; font-weight:bold; color:#7d0f0f;" data-enemy-name="${enemyPlayerName}" data-village-name="${ev.name}" data-village-coord="${ev.coord}">
                 <input type="checkbox" class="enemy-village-chk" style="vertical-align:-2px; margin-right:4px;">
                 🎯 [Враг: ${enemyPlayerName}] Деревня: ${ev.name} (${ev.coord})
               </label>
-              <a href="${villageInfoUrl}" target="_blank" style="background:#8c6723; color:#fff; padding:2px 6px; border-radius:3px; text-decoration:none; font-size:10px; font-weight:bold;" title="Открыть смотр деревни">🔍 Смотр</a>
+              <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
+                <button type="button" onclick="window.twReserveVillage('${ev.coord}', this)" style="background:#2e7d32; color:#fff; border:1px solid #1b4e1f; padding:2px 6px; border-radius:3px; cursor:pointer; font-size:10px; font-weight:bold;" title="Поставить бронь на ${ev.coord}">🔒 Бронь</button>
+                <button type="button" onclick="window.twUnreserveVillage('${ev.coord}', this)" style="background:#b71c1c; color:#fff; border:1px solid #7f0000; padding:2px 6px; border-radius:3px; cursor:pointer; font-size:10px; font-weight:bold;" title="Снять бронь с ${ev.coord}">🔓 Снять</button>
+                <a href="${villageInfoUrl}" target="_blank" style="background:#8c6723; color:#fff; padding:2px 6px; border-radius:3px; text-decoration:none; font-size:10px; font-weight:bold;" title="Открыть смотр деревни">🔍 Смотр</a>
+              </div>
             </div>
-            ${resText}<br>`;
+            <span class="tw-res-status-box">${resText}</span><br>`;
 
         let distances = ownVillagesList.map(tv => {
           let dist = Math.sqrt(Math.pow(ev.x - tv.x, 2) + Math.pow(ev.y - tv.y, 2));
@@ -882,11 +1097,60 @@ javascript:(function(){
       renderScanResults();
 
       if(window.scannedEnemyData.length > 0) {
-        $('#twMakePlanBtn, #twCopyTableBtn').show();
+        $('#twCollectEnemyCoordsBtn, #twMakePlanBtn, #twCopyTableBtn').show();
       }
     }).fail(function(){
       $resBox.html('<span style="color:red;">❌ Ошибка загрузки файлов с сервера игры!</span>');
     });
+  });
+
+  // Сбор только координат выбранных деревень врага (без своих и без плана)
+  $('#twCollectEnemyCoordsBtn').click(function() {
+    let collectedCoords = [];
+    $('#twScanResults > div').each(function() {
+      let $block = $(this);
+      let enemyChk = $block.find('.enemy-village-chk').first();
+      if (enemyChk.length && enemyChk.is(':checked')) {
+        let coord = $block.attr('data-target-coord') || $block.find('label').first().attr('data-village-coord') || '';
+        if (coord && !collectedCoords.includes(coord)) {
+          collectedCoords.push(coord);
+        }
+      }
+    });
+
+    if (collectedCoords.length === 0) {
+      alert('⚠️ Не выбрана ни одна деревня врага! Отметьте нужные деревни галочками или включите чекбокс «Все враги».');
+      return;
+    }
+
+    $('#twEnemyCoordsCount').text(collectedCoords.length);
+    $('#twEnemyCoordsText').val(collectedCoords.join(' '));
+    $('#twEnemyCoordsContainer').css('display', 'flex');
+  });
+
+  $('#twCopyEnemyCoordsBtn').click(function() {
+    let text = $('#twEnemyCoordsText').val().trim();
+    if (!text) {
+      alert('Окно координат пустое!');
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => alert('✅ Координаты врага скопированы в буфер обмена!'));
+    } else {
+      let ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      alert('✅ Координаты врага скопированы в буфер обмена!');
+    }
+  });
+
+  $('#twClearEnemyCoordsBtn').click(function() {
+    $('#twEnemyCoordsText').val('');
+    $('#twEnemyCoordsCount').text('0');
+    $('#twEnemyCoordsContainer').hide();
   });
 
   // Функция автоматического отправления письма с оберткой в [spoiler=Ник][code]...[/code][/spoiler]
@@ -1027,7 +1291,7 @@ javascript:(function(){
 
     $('#twPlanOutputText').val(plainTextLines.join('\n'));
     $('#twPlanBoxesArea').html(boxesHtml);
-    $('#twPlanOutputContainer').show();
+    $('#twPlanOutputContainer').css('display', 'flex');
     alert('✅ Готово! План упакован в спойлеры и коды.');
   });
 
