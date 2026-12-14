@@ -190,7 +190,7 @@ javascript:(function(){
     }();
   }
 
-  const version = 'v18.2 (Reservations + Coords)';
+  const version = 'v18.4 (Attack Type Unit Icon)';
   let storedVillageList = {};
   const coordinateRegex = /\d{1,3}\|\d{1,3}/g;
 
@@ -414,6 +414,36 @@ javascript:(function(){
 
   window.scannedEnemyData = [];
 
+  function getAttackTypeUnit(nobleCount) {
+    let n = parseInt(nobleCount, 10) || 0;
+    return n > 0 ? '[unit]snob[/unit]' : '[unit]ram[/unit]';
+  }
+
+  function getSelectedOwnCoordsSet() {
+    let selectedOwnCoords = new Set();
+    $('#twScanResults .own-village-chk:checked').each(function() {
+      let $row = $(this).closest('[data-vcoord]');
+      let vCoord = $row.attr('data-vcoord');
+      if (vCoord) selectedOwnCoords.add(vCoord);
+    });
+    return selectedOwnCoords;
+  }
+
+  function applyUsedOwnVillagesVisibility() {
+    let selectedOwnCoords = getSelectedOwnCoordsSet();
+    $('#twScanResults [data-vcoord]').each(function() {
+      let $row = $(this);
+      let vCoord = $row.attr('data-vcoord');
+      let isCheckedInThisRow = $row.find('.own-village-chk').is(':checked');
+
+      if (vCoord && selectedOwnCoords.has(vCoord) && !isCheckedInThisRow) {
+        $row.hide();
+      } else {
+        $row.show();
+      }
+    });
+  }
+
   function getReservationsBaseUrl() {
     let sitterParam = typeof window.sitter_id !== 'undefined' && window.sitter_id ? `t=${window.sitter_id}&` : '';
     let villageParam = game_data.village ? `village=${game_data.village}&` : '';
@@ -619,10 +649,27 @@ javascript:(function(){
     }
   });
 
+  $('#twScanResults').on('change', '.own-village-chk', function() {
+    let $changedRow = $(this).closest('[data-vcoord]');
+    let vCoord = $changedRow.attr('data-vcoord');
+    let isChecked = $(this).is(':checked');
+
+    if (vCoord) {
+      $('#twScanResults [data-vcoord="' + vCoord + '"]').each(function() {
+        let $otherRow = $(this);
+        if ($otherRow[0] !== $changedRow[0] && !isChecked) {
+          $otherRow.find('.own-village-chk').prop('checked', false);
+        }
+      });
+    }
+    applyUsedOwnVillagesVisibility();
+  });
+
   $('#twSelectAllCheckbox').change(function() {
     let isChecked = $(this).is(':checked');
-    $('#twScanResults').find('.enemy-village-chk, .own-village-chk').prop('checked', isChecked);
+    $('#twScanResults').find('.enemy-village-chk, .own-village-chk:visible').prop('checked', isChecked);
     $('#twSelectEnemiesOnlyChk').prop('checked', isChecked);
+    applyUsedOwnVillagesVisibility();
   });
 
   $('#twSelectEnemiesOnlyChk').change(function() {
@@ -667,6 +714,16 @@ javascript:(function(){
       return;
     }
 
+    let previouslySelectedOwn = new Set();
+    $resBox.find('.own-village-chk:checked').each(function() {
+      let $block = $(this).closest('> div[data-target-coord]');
+      let tCoord = $block.attr('data-target-coord') || '';
+      let vCoord = $(this).closest('[data-vcoord]').attr('data-vcoord') || '';
+      if (tCoord && vCoord) {
+        previouslySelectedOwn.add(`${tCoord}__${vCoord}`);
+      }
+    });
+
     let hideReservations = $('#twHideReservations').is(':checked');
     let nobleSearch = $('#twNobleSearch').is(':checked');
 
@@ -686,6 +743,21 @@ javascript:(function(){
     }
 
     $resBox.html(outputHtml);
+
+    if (previouslySelectedOwn.size > 0) {
+      $resBox.find('> div[data-target-coord]').each(function() {
+        let $block = $(this);
+        let tCoord = $block.attr('data-target-coord') || '';
+        $block.find('[data-vcoord]').each(function() {
+          let vCoord = $(this).attr('data-vcoord') || '';
+          if (previouslySelectedOwn.has(`${tCoord}__${vCoord}`)) {
+            $(this).find('.own-village-chk').prop('checked', true);
+          }
+        });
+      });
+    }
+
+    applyUsedOwnVillagesVisibility();
     $('#twSelectAllCheckbox').prop('checked', false);
     $('#twSelectEnemiesOnlyChk').prop('checked', false);
   }
@@ -1159,11 +1231,12 @@ javascript:(function(){
     let templateText = "Привет! Вот твои цели на добор:";
     
     let tableCode = "[table]\n";
-    tableCode += "[**]Враг[||]куда[||]Игрок[||]откуда[||]Войска[||]ссылка[/**]\n";
+    tableCode += "[**]Тип[||]Враг[||]куда[||]Игрок[||]откуда[||]Войска[||]ссылка[/**]\n";
 
     rowsDataArray.forEach(item => {
+      let typeUnit = getAttackTypeUnit(item.noble);
       let troopsText = `[Офф:${item.off},Двор:${item.noble}]`;
-      tableCode += `[*][player]${item.enemy}[/player][|][village]${item.toCoord}[/village][|][player]${item.owner}[/player][|][village]${item.fromCoord}[/village][|]${troopsText}[|][url=${item.rallyUrl}]Rally point[/url]\n`;
+      tableCode += `[*]${typeUnit}[|][player]${item.enemy}[/player][|][village]${item.toCoord}[/village][|][player]${item.owner}[/player][|][village]${item.fromCoord}[/village][|]${troopsText}[|][url=${item.rallyUrl}]Rally point[/url]\n`;
     });
     tableCode += "[/table]";
 
@@ -1222,8 +1295,9 @@ javascript:(function(){
               playersMap[ownerName] = [];
             }
 
+            let typeUnit = getAttackTypeUnit(customNoble);
             let troopsText = `[Офф:${customOff},Двор:${customNoble}]`;
-            let rowLine = `[*][player]${enemyPlayer}[/player][|][village]${villageCoord}[/village][|][player]${ownerName}[/player][|][village]${fromCoord}[/village][|]${troopsText}[|][url=${rallyUrl}]Rally point[/url]`;
+            let rowLine = `[*]${typeUnit}[|][player]${enemyPlayer}[/player][|][village]${villageCoord}[/village][|][player]${ownerName}[/player][|][village]${fromCoord}[/village][|]${troopsText}[|][url=${rallyUrl}]Rally point[/url]`;
             
             playersMap[ownerName].push({
               textLine: rowLine,
@@ -1254,7 +1328,7 @@ javascript:(function(){
       plainTextLines.push(`Привет! Вот твои цели для атак:`);
       
       let rowsDataForMail = [];
-      let tableLinesHtml = "[table]\n[**]Враг[||]куда[||]Игрок[||]откуда[||]Войска[||]ссылка[/**]\n";
+      let tableLinesHtml = "[table]\n[**]Тип[||]Враг[||]куда[||]Игрок[||]откуда[||]Войска[||]ссылка[/**]\n";
 
       playersMap[owner].forEach(item => {
         tableLinesHtml += item.textLine + "\n";
