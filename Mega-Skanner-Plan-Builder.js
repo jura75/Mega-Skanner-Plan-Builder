@@ -4,6 +4,8 @@ javascript:(function(){
     return;
   }
 
+  $('#twVillageActionPopup').remove();
+
   // 1. Инициализация twLib для очередей запросов
   if (typeof window.twLib === 'undefined') {
     window.twLib = {
@@ -190,7 +192,7 @@ javascript:(function(){
     }();
   }
 
-  const version = 'v18.10 (Clean Village BB)';
+  const version = 'v18.10 (Planner Unit BB)';
   let storedVillageList = {};
   const coordinateRegex = /\d{1,3}\|\d{1,3}/g;
 
@@ -256,6 +258,14 @@ javascript:(function(){
     });
   }
 
+  function bindNativeVillageContext() {
+    try {
+      if (window.VillageContext && typeof window.VillageContext.init === 'function') {
+        window.VillageContext.init();
+      }
+    } catch (e) {}
+  }
+
   const loadVillageData = () => {
     const settings = JSON.parse(localStorage.getItem(`village_list_settings_${game_data.world}`)) ?? {lastCheckedAt: null, villages: {}};
     if (!settings.lastCheckedAt || Math.abs(new Date().getTime() - new Date(settings.lastCheckedAt).getTime()) / 36e5 > 1) {
@@ -279,7 +289,7 @@ javascript:(function(){
   };
   loadVillageData();
 
-  $('#twAdvancedScannerWin, #twVillageActionPopup').remove();
+  $('#twAdvancedScannerWin').remove();
 
   let savedEnemy = localStorage.getItem(`tw_scanner_enemy_${game_data.world}`) || '';
   let savedOwn = localStorage.getItem(`tw_scanner_own_${game_data.world}`) || '';
@@ -311,7 +321,7 @@ javascript:(function(){
 
       <div id="twScannerHeader" style="background:linear-gradient(to bottom, #f4e4bc 0%, #e3c696 100%); border-bottom:1px solid #7d510f; padding:8px 10px; display:flex; justify-content:space-between; align-items:center; cursor:move; user-select:none; flex-shrink:0;">
           <h3 style="margin:0; color:#5b3511; font-size:14px;">🎯 Мега-Сканер + Спойлер-Код <small style="font-size:10px; color:darkblue">(${version})</small></h3>
-          <button class="btn btn-default" onclick="$('#twAdvancedScannerWin').remove();" style="padding:2px 6px; font-weight:bold; background:#d9534f; color:#fff; border:1px solid #b52b27; cursor:pointer;">✕</button>
+          <button class="btn btn-default" onclick="$('#twAdvancedScannerWin').remove(); $('#twVillageActionPopup').remove();" style="padding:2px 6px; font-weight:bold; background:#d9534f; color:#fff; border:1px solid #b52b27; cursor:pointer;">✕</button>
       </div>
 
       <div style="padding:10px; flex-grow:1; overflow:hidden; display:flex; flex-direction:column; gap:8px;">
@@ -377,12 +387,10 @@ javascript:(function(){
               <button id="twCopyTableBtn" style="flex:2; background:#2e7d32; color:#fff; border:1px solid #1b4e1f; padding:6px; cursor:pointer; font-weight:bold; display:none;">📋 Копировать в Таблицы</button>
           </div>
 
-          <!-- Область результатов сканирования -->
           <div id="twScanResults" style="background:#fff; border:1px solid #7d510f; padding:8px; flex-grow:1; overflow-y:auto; border-radius:4px;">
               Настройте цели и нажмите запуск сканирования.
           </div>
 
-          <!-- Окно плана внизу -->
           <div id="twPlanOutputContainer" style="background:#fffde8; border:1px solid #7d510f; padding:8px; display:none; height:230px; flex-shrink:0; flex-direction:column; border-radius:4px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; flex-shrink:0;">
                   <b style="color:#5b3511;">📝 Сформированный план атак (Спойлер + Код):</b>
@@ -395,7 +403,6 @@ javascript:(function(){
               <textarea id="twPlanOutputText" style="display:none;"></textarea>
           </div>
 
-          <!-- Окно собранных координат врага в самом низу -->
           <div id="twEnemyCoordsContainer" style="background:#eef6ff; border:1px solid #1565c0; padding:8px; display:none; height:130px; flex-shrink:0; flex-direction:column; border-radius:4px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; flex-shrink:0;">
                   <b style="color:#0d47a1;">📍 Координаты врага (<span id="twEnemyCoordsCount">0</span>):</b>
@@ -415,23 +422,18 @@ javascript:(function(){
   window.scannedEnemyData = [];
   window.twSelectedSourceCoords = new Set();
 
-  function buildVillageBbLink(coord, villageName, villageId) {
+  function buildVillageBbLink(coord) {
     return `[village]${coord}[/village]`;
   }
 
-  function getAttackTypeAndCountBb(nobleCount, offCount) {
+  function getAttackUnitBb(nobleCount) {
     let nobles = parseInt(nobleCount, 10) || 0;
-    let offs = parseInt(offCount, 10) || 0;
-    if (nobles > 0) {
-      return {
-        unitBb: '[unit]snob[/unit]',
-        countBb: String(nobles)
-      };
-    }
-    return {
-      unitBb: '[unit]ram[/unit]',
-      countBb: String(offs)
-    };
+    return nobles > 0 ? '[unit]snob[/unit]' : '[unit]ram[/unit]';
+  }
+
+  function getAttackCount(nobleCount) {
+    let nobles = parseInt(nobleCount, 10) || 0;
+    return nobles > 0 ? nobles : 1;
   }
 
   function getSourceCoordFromRow($row) {
@@ -583,12 +585,13 @@ javascript:(function(){
     }
 
     $resBox.html(outputHtml);
+    $resBox.find('.tw-menu-trigger, .village_ctx').remove();
     $('#twSelectAllCheckbox').prop('checked', false);
     $('#twSelectEnemiesOnlyChk').prop('checked', false);
     syncSelectedSourceCoords(previousSelectedCoords);
+    bindNativeVillageContext();
   }
 
-  // Функция точного парсинга войск племени
   async function fetchTribeTroopsData(ownPlayerIdsMap) {
     let troopsCache = {};
     let useTribeTroops = $('#twUseTribeTroops').is(':checked');
@@ -634,7 +637,6 @@ javascript:(function(){
             let table = w100Elem.parentNode.getElementsByTagName("table")[0];
             if(table && table.rows) {
               let trows = table.rows;
-
               let colMap = { spear: 2, sword: 3, axe: 4, light: 7, heavy: 9, ram: 10, snob: 14 };
 
               if(trows.length > 0) {
@@ -688,8 +690,8 @@ javascript:(function(){
     return troopsCache;
   }
 
-  // Запуск сканирования
   $('#twStartScanBtn').click(async function(){
+    $('#twVillageActionPopup').remove();
     window.twSelectedSourceCoords = new Set();
     saveStateToStorage();
     let enemyInput = $('#twEnemyInput').val().trim();
@@ -933,12 +935,9 @@ javascript:(function(){
                 let textContent = $r.text();
                 let isSupport = $r.find('img[src*="support"]').length > 0 || textContent.includes('Подкрепление');
                 let isReturn = $r.find('img[src*="return_"], img[src*="back"], img[src*="farm"]').length > 0 || textContent.includes('возвращается') || textContent.includes('return');
-
                 let isNobleAttack = $r.find('img[src*="unit/snob"], img[src*="snob"]').length > 0;
 
-                if (isNobleAttack) {
-                  hasNoblesFlag = true;
-                }
+                if (isNobleAttack) hasNoblesFlag = true;
 
                 if (isReturn && !showReturns) { $r.remove(); return; }
                 if (isSupport && !showSupports) { $r.remove(); return; }
@@ -1003,7 +1002,6 @@ javascript:(function(){
     });
   });
 
-  // Сбор только координат выбранных деревень врага (без своих и без плана)
   $('#twCollectEnemyCoordsBtn').click(function() {
     let collectedCoords = [];
     $('#twScanResults > div').each(function() {
@@ -1052,7 +1050,6 @@ javascript:(function(){
     $('#twEnemyCoordsContainer').hide();
   });
 
-  // Функция автоматического отправления письма с оберткой в [spoiler=Ник][code]...[/code][/spoiler]
   window.twSendLetterToPlayer = function(ownerName, rowsDataArray) {
     let cleanNick = ownerName.trim();
     let templateText = "Привет! Вот твои цели на добор:";
@@ -1061,9 +1058,10 @@ javascript:(function(){
     tableCode += "[**]Враг[||]Тип атаки[||]Кол-во[||]куда[||]Игрок[||]откуда[||]ссылка[/**]\n";
 
     rowsDataArray.forEach(item => {
-      let attackInfo = getAttackTypeAndCountBb(item.noble, item.off);
-      let targetBb = buildVillageBbLink(item.toCoord, item.toName, item.toVillageId);
-      tableCode += `[*][player]${item.enemy}[/player][|]${attackInfo.unitBb}[|]${attackInfo.countBb}[|]${targetBb}[|][player]${item.owner}[/player][|][village]${item.fromCoord}[/village][|][url=${item.rallyUrl}]Rally point[/url]\n`;
+      let attackUnitBb = getAttackUnitBb(item.noble);
+      let attackCount = getAttackCount(item.noble);
+      let targetBb = buildVillageBbLink(item.toCoord);
+      tableCode += `[*][player]${item.enemy}[/player][|]${attackUnitBb}[|]${attackCount}[|]${targetBb}[|][player]${item.owner}[/player][|][village]${item.fromCoord}[/village][|][url=${item.rallyUrl}]Rally point[/url]\n`;
     });
     tableCode += "[/table]";
 
@@ -1109,7 +1107,7 @@ javascript:(function(){
         let villageCoord = $headerBox.attr('data-village-coord') || $block.attr('data-target-coord') || '';
         let villageName = $headerBox.attr('data-village-name') || $block.attr('data-target-name') || '';
         let villageId = $headerBox.attr('data-village-id') || $block.attr('data-target-id') || '';
-        let targetBb = buildVillageBbLink(villageCoord, villageName, villageId);
+        let targetBb = buildVillageBbLink(villageCoord);
 
         $block.find('.own-village-chk').each(function(){
           if($(this).is(':checked')) {
@@ -1125,8 +1123,9 @@ javascript:(function(){
               playersMap[ownerName] = [];
             }
 
-            let attackInfo = getAttackTypeAndCountBb(customNoble, customOff);
-            let rowLine = `[*][player]${enemyPlayer}[/player][|]${attackInfo.unitBb}[|]${attackInfo.countBb}[|]${targetBb}[|][player]${ownerName}[/player][|][village]${fromCoord}[/village][|][url=${rallyUrl}]Rally point[/url]`;
+            let attackUnitBb = getAttackUnitBb(customNoble);
+            let attackCount = getAttackCount(customNoble);
+            let rowLine = `[*][player]${enemyPlayer}[/player][|]${attackUnitBb}[|]${attackCount}[|]${targetBb}[|][player]${ownerName}[/player][|][village]${fromCoord}[/village][|][url=${rallyUrl}]Rally point[/url]`;
 
             playersMap[ownerName].push({
               textLine: rowLine,
