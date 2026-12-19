@@ -192,9 +192,11 @@ javascript:(function(){
     }();
   }
 
-  const version = 'v18.10 (Planner Unit BB)';
-  let storedVillageList = {};
+  const version = 'v18.11 (Planner Unit BB)';
+  let storedVillageList = [];
   const coordinateRegex = /\d{1,3}\|\d{1,3}/g;
+
+  const getCacheCount = (list) => Array.isArray(list) ? list.length : (list && typeof list === 'object' ? Object.keys(list).length : 0);
 
   let globalDraggingState = { isDragging: false, targetWin: null, startX: 0, startY: 0, startLeft: 0, startTop: 0 };
   let globalResizingState = { isResizing: false, targetWin: null, resizeDir: '', startX: 0, startY: 0, startWidth: 0, startHeight: 0, startLeft: 0, startTop: 0 };
@@ -266,26 +268,55 @@ javascript:(function(){
     } catch (e) {}
   }
 
-  const loadVillageData = () => {
-    const settings = JSON.parse(localStorage.getItem(`village_list_settings_${game_data.world}`)) ?? {lastCheckedAt: null, villages: {}};
-    if (!settings.lastCheckedAt || Math.abs(new Date().getTime() - new Date(settings.lastCheckedAt).getTime()) / 36e5 > 1) {
-      twLib.get({
-        url: location.origin + '/map/village.txt',
-        success: function (villages) {
-          storedVillageList = villages.match(/[^\r\n]+/g).map(villageData => {
-            const [id, name, x, y, player_id] = villageData.split(',');
-            return {id: id, name: name, player_id: player_id, coordinates: `${x}|${y}`};
-          });
-          localStorage.setItem(`village_list_settings_${game_data.world}`, JSON.stringify({
+  const cacheKey = `village_list_settings_${game_data.world}`;
+  const fetchVillageCache = () => {
+    twLib.get({
+      url: location.origin + '/map/village.txt',
+      success: function (villages) {
+        if (!villages) return;
+        storedVillageList = villages.match(/[^\r\n]+/g).map(villageData => {
+          const [id, name, x, y, player_id] = villageData.split(',');
+          return {id: id, name: name, player_id: player_id, coordinates: `${x}|${y}`};
+        });
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify({
             lastCheckedAt: new Date(),
             villages: LZString.compressToUTF16(JSON.stringify(storedVillageList))
           }));
-          $("#twCacheCount").text(Object.keys(storedVillageList).length);
-        }
-      });
-    } else {
-      storedVillageList = JSON.parse(LZString.decompressFromUTF16(settings.villages));
+        } catch (e) {}
+        $("#twCacheCount").text(getCacheCount(storedVillageList));
+      }
+    });
+  };
+
+  const loadVillageData = () => {
+    let settings = null;
+    try {
+      settings = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+    } catch (e) {
+      settings = null;
     }
+
+    const isExpired = !settings || !settings.lastCheckedAt || Math.abs(Date.now() - new Date(settings.lastCheckedAt).getTime()) / 36e5 > 1;
+    if (isExpired) {
+      fetchVillageCache();
+      return;
+    }
+
+    try {
+      if (typeof settings.villages === 'string' && settings.villages.trim()) {
+        const decompressed = LZString.decompressFromUTF16(settings.villages);
+        const parsed = decompressed ? JSON.parse(decompressed) : null;
+        if (parsed && typeof parsed === 'object') {
+          storedVillageList = parsed;
+          return;
+        }
+      }
+    } catch (e) {}
+
+    localStorage.removeItem(cacheKey);
+    storedVillageList = [];
+    fetchVillageCache();
   };
   loadVillageData();
 
@@ -327,7 +358,7 @@ javascript:(function(){
       <div style="padding:10px; flex-grow:1; overflow:hidden; display:flex; flex-direction:column; gap:8px;">
           <div style="background:#fff8e8; border:1px solid #d8c29d; padding:6px 10px; border-radius:4px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; flex-shrink:0;">
               <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                  <span>Кэш деревень: <b id="twCacheCount" style="color:#8c6723;">${Object.keys(storedVillageList).length}</b></span>
+                  <span>Кэш деревень: <b id="twCacheCount" style="color:#8c6723;">${getCacheCount(storedVillageList)}</b></span>
                   <label style="cursor:pointer; font-weight:bold; color:#000;"><input type="checkbox" id="twSelectAllCheckbox"> Выбрать все</label>
                   <label style="cursor:pointer; color:#b71c1c;"><input type="checkbox" id="twHideReservations" ${savedHideReservations?'checked':''}> Убрать бронь</label>
                   <label style="cursor:pointer; color:#7d0f0f;"><input type="checkbox" id="twNobleSearch" ${savedNobleSearch?'checked':''}> Поиск атак дворянином</label>
