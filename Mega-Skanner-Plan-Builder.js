@@ -190,7 +190,7 @@ javascript:(function(){
     }();
   }
 
-  const version = 'v18.8 (Planner Unit BB)';
+  const version = 'v18.10 (Clean Village BB)';
   let storedVillageList = {};
   const coordinateRegex = /\d{1,3}\|\d{1,3}/g;
 
@@ -256,68 +256,6 @@ javascript:(function(){
     });
   }
 
-  function bindNativeVillageContext() {
-    try {
-      if (window.VillageContext && typeof window.VillageContext.init === 'function') {
-        window.VillageContext.init();
-      }
-    } catch (e) {}
-  }
-
-  function openFallbackVillageMenu(triggerEl, villageId, coord, clientX, clientY) {
-    $('#twVillageActionPopup').remove();
-    let [tx, ty] = (coord || '0|0').split('|');
-    let baseOrigin = window.location.origin;
-    let sitterParam = typeof window.sitter_id !== 'undefined' && window.sitter_id ? `t=${window.sitter_id}&` : '';
-    let curVillageId = (game_data.village && game_data.village.id) ? game_data.village.id : (game_data.village || '');
-    let villageParam = curVillageId ? `village=${curVillageId}&` : '';
-
-    let infoUrl = `${baseOrigin}/game.php?${sitterParam}${villageParam}screen=info_village&id=${villageId}`;
-    let placeAttackUrl = `${baseOrigin}/game.php?${sitterParam}${villageParam}screen=place&x=${tx}&y=${ty}`;
-    let claimUrl = `${baseOrigin}/game.php?${sitterParam}${villageParam}screen=info_village&id=${villageId}&ajaxaction=toggle_reserve_village&json=1&h=${window.csrf_token || game_data.csrf || ''}`;
-
-    let left = Math.min(window.innerWidth - 195, Math.max(10, (clientX || 200) + 6));
-    let top = Math.min(window.innerHeight - 135, Math.max(10, (clientY || 200) + 6));
-
-    let popup = $(`
-      <div id="twVillageActionPopup" style="position:fixed; left:${left}px; top:${top}px; z-index:1000000; background:#f4e4bc; border:2px solid #7d510f; border-radius:4px; box-shadow:0 4px 12px rgba(0,0,0,0.45); padding:6px; min-width:180px; font-family:Verdana; font-size:11px;">
-        <div style="font-weight:bold; color:#5b3511; border-bottom:1px solid #c8b18a; padding-bottom:4px; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center;">
-          <span>Меню (${coord})</span>
-          <span id="twCloseVillagePopup" style="cursor:pointer; color:#b71c1c; font-weight:bold; padding:0 3px;">✕</span>
-        </div>
-        <div style="display:flex; flex-direction:column; gap:4px;">
-          <a href="#" id="twPopupToggleClaim" style="color:#5b3511; text-decoration:none; padding:3px 5px; background:#fffcf2; border:1px solid #d8c29d; border-radius:3px;">🔒 Бронь / Снять бронь</a>
-          <a href="${placeAttackUrl}" target="_blank" style="color:#5b3511; text-decoration:none; padding:3px 5px; background:#fffcf2; border:1px solid #d8c29d; border-radius:3px;">⚔️ Площадь (атака/подкреп)</a>
-          <a href="${infoUrl}" target="_blank" style="color:#5b3511; text-decoration:none; padding:3px 5px; background:#fffcf2; border:1px solid #d8c29d; border-radius:3px;">🏘️ Информация о деревне</a>
-        </div>
-      </div>
-    `);
-
-    $('body').append(popup);
-
-    $('#twPopupToggleClaim').on('click', function(ev) {
-      ev.preventDefault();
-      $.post(claimUrl, function(resp) {
-        UI.SuccessMessage('Статус брони обновлён');
-        $('#twVillageActionPopup').remove();
-      }).fail(function() {
-        window.open(infoUrl, '_blank');
-      });
-    });
-
-    $('#twCloseVillagePopup').on('click', function() {
-      $('#twVillageActionPopup').remove();
-    });
-
-    setTimeout(() => {
-      $(document).one('click.twPopupClose', function(ev) {
-        if (!$(ev.target).closest('#twVillageActionPopup, .tw-menu-trigger').length) {
-          $('#twVillageActionPopup').remove();
-        }
-      });
-    }, 0);
-  }
-
   const loadVillageData = () => {
     const settings = JSON.parse(localStorage.getItem(`village_list_settings_${game_data.world}`)) ?? {lastCheckedAt: null, villages: {}};
     if (!settings.lastCheckedAt || Math.abs(new Date().getTime() - new Date(settings.lastCheckedAt).getTime()) / 36e5 > 1) {
@@ -341,7 +279,7 @@ javascript:(function(){
   };
   loadVillageData();
 
-  $('#twAdvancedScannerWin').remove();
+  $('#twAdvancedScannerWin, #twVillageActionPopup').remove();
 
   let savedEnemy = localStorage.getItem(`tw_scanner_enemy_${game_data.world}`) || '';
   let savedOwn = localStorage.getItem(`tw_scanner_own_${game_data.world}`) || '';
@@ -477,13 +415,23 @@ javascript:(function(){
   window.scannedEnemyData = [];
   window.twSelectedSourceCoords = new Set();
 
-  function buildVillageBbLink(coord) {
+  function buildVillageBbLink(coord, villageName, villageId) {
     return `[village]${coord}[/village]`;
   }
 
-  function getAttackUnitBb(nobleCount) {
+  function getAttackTypeAndCountBb(nobleCount, offCount) {
     let nobles = parseInt(nobleCount, 10) || 0;
-    return nobles > 0 ? '[unit]snob[/unit]' : '[unit]ram[/unit]';
+    let offs = parseInt(offCount, 10) || 0;
+    if (nobles > 0) {
+      return {
+        unitBb: '[unit]snob[/unit]',
+        countBb: String(nobles)
+      };
+    }
+    return {
+      unitBb: '[unit]ram[/unit]',
+      countBb: String(offs)
+    };
   }
 
   function getSourceCoordFromRow($row) {
@@ -526,33 +474,6 @@ javascript:(function(){
       });
     });
   }
-
-  $('#twScanResults').on('mouseenter click', '.tw-menu-trigger', function(e) {
-    let villageId = ($(this).attr('data-id') || $(this).attr('data-village-id') || '').trim();
-    let coord = ($(this).attr('data-coord') || '').trim();
-
-    bindNativeVillageContext();
-
-    if (e.type === 'click') {
-      e.preventDefault();
-      e.stopPropagation();
-
-      if (window.VillageContext) {
-        try {
-          if (typeof window.VillageContext.show === 'function') {
-            window.VillageContext.show(this, villageId);
-            return;
-          }
-          if (typeof window.VillageContext.open === 'function') {
-            window.VillageContext.open(this, villageId);
-            return;
-          }
-        } catch (err) {}
-      }
-
-      openFallbackVillageMenu(this, villageId, coord, e.clientX, e.clientY);
-    }
-  });
 
   function saveStateToStorage() {
     localStorage.setItem(`tw_scanner_enemy_${game_data.world}`, $('#twEnemyInput').val());
@@ -665,23 +586,22 @@ javascript:(function(){
     $('#twSelectAllCheckbox').prop('checked', false);
     $('#twSelectEnemiesOnlyChk').prop('checked', false);
     syncSelectedSourceCoords(previousSelectedCoords);
-    bindNativeVillageContext();
   }
 
   // Функция точного парсинга войск племени
   async function fetchTribeTroopsData(ownPlayerIdsMap) {
-    let troopsCache = {}; 
+    let troopsCache = {};
     let useTribeTroops = $('#twUseTribeTroops').is(':checked');
     if (!useTribeTroops) return troopsCache;
 
     try {
       let server = window.location.protocol + "//" + window.location.host + "/";
       let sitterParam = typeof window.sitter_id !== 'undefined' && window.sitter_id ? `t=${window.sitter_id}&` : '';
-      
+
       let mainDefPage = await $.get(server + "game.php?" + sitterParam + "screen=ally&mode=members_defense");
       let $parsedMain = $($.parseHTML(mainDefPage));
       let unitoption = {};
-      
+
       $parsedMain.find("[name='player_id'] option:enabled").each(function(){
         let playerName = $(this).text().trim().toLowerCase();
         let pVal = $(this).val();
@@ -714,9 +634,9 @@ javascript:(function(){
             let table = w100Elem.parentNode.getElementsByTagName("table")[0];
             if(table && table.rows) {
               let trows = table.rows;
-              
+
               let colMap = { spear: 2, sword: 3, axe: 4, light: 7, heavy: 9, ram: 10, snob: 14 };
-              
+
               if(trows.length > 0) {
                 let headerCells = trows[0].cells;
                 for(let h=0; h<headerCells.length; h++) {
@@ -777,7 +697,7 @@ javascript:(function(){
     let topLimit = parseInt($('#twTopLimit').val(), 10) || 3;
     let maxDistVal = $('#twMaxDist').val().trim();
     let maxDist = maxDistVal !== "" ? parseFloat(maxDistVal) : null;
-    
+
     let fetchCommandsFlag = $('#twFetchCmds').is(':checked');
     let showAttacks = $('#twShowAttacks').is(':checked');
     let showSupports = $('#twShowSupports').is(':checked');
@@ -796,7 +716,7 @@ javascript:(function(){
     let enemyQueries = enemyInput.split(',').map(s => s.trim().toLowerCase()).filter(s => s.length > 0);
     let ownQueries = ownInput.split(',').map(s => s.trim().toLowerCase()).filter(s => s.length > 0);
     let $resBox = $('#twScanResults');
-    
+
     $resBox.html('🔄 Загрузка данных с сервера игры и парсинг войск...');
     $('#twCollectEnemyCoordsBtn, #twMakePlanBtn, #twCopyTableBtn').hide();
     $('#twPlanOutputContainer').hide();
@@ -924,13 +844,13 @@ javascript:(function(){
           let x = parseInt(parts[2], 10), y = parseInt(parts[3], 10);
           let coord = x+'|'+y;
           let troopInfo = tribeTroopsCache[coord] || { axes: 0, nobles: 0, type: 'офф' };
-          
-          ownVillagesList.push({ 
-            id: parts[0].trim(), 
-            name: decodeURIComponent(parts[1].replace(/\+/g, ' ')), 
-            x: x, 
-            y: y, 
-            playerId: parts[4].trim(), 
+
+          ownVillagesList.push({
+            id: parts[0].trim(),
+            name: decodeURIComponent(parts[1].replace(/\+/g, ' ')),
+            x: x,
+            y: y,
+            playerId: parts[4].trim(),
             coord: coord,
             axes: troopInfo.axes,
             nobles: troopInfo.nobles,
@@ -944,7 +864,7 @@ javascript:(function(){
         let enemyPlayerName = enemyOwnerObj ? enemyOwnerObj.name : 'Неизвестно';
         let resInfo = reservationsMap[ev.coord];
         let isReservedFlag = !!resInfo;
-        
+
         let resText = resInfo ? ` <b style="color:red;">[🔒 Бронь: ${resInfo.claimant} до ${resInfo.expires}]</b>` : '';
         let resTableVal = resInfo ? `Забронирован: ${resInfo.claimant} (до ${resInfo.expires})` : "Свободна";
 
@@ -1003,7 +923,7 @@ javascript:(function(){
           try {
             let infoHtml = await twLib.get({url: villageInfoUrl});
             let commandsTable = $(infoHtml).find('.commands-container');
-            
+
             if(commandsTable.length && commandsTable.find('tr.command-row').length > 0) {
               commandsTable.find('tr th:first').attr('width', '40%').next().attr('width', '20%');
               commandsTable.find('tr:first th:last').after('<th>Дв.</th><th>Офф</th><th>Дефф</th>');
@@ -1013,7 +933,7 @@ javascript:(function(){
                 let textContent = $r.text();
                 let isSupport = $r.find('img[src*="support"]').length > 0 || textContent.includes('Подкрепление');
                 let isReturn = $r.find('img[src*="return_"], img[src*="back"], img[src*="farm"]').length > 0 || textContent.includes('возвращается') || textContent.includes('return');
-                
+
                 let isNobleAttack = $r.find('img[src*="unit/snob"], img[src*="snob"]').length > 0;
 
                 if (isNobleAttack) {
@@ -1060,7 +980,7 @@ javascript:(function(){
         }
 
         blockHtml += `</div>`;
-        
+
         window.scannedEnemyData.push({
           coord: ev.coord,
           enemyPlayer: enemyPlayerName,
@@ -1136,14 +1056,14 @@ javascript:(function(){
   window.twSendLetterToPlayer = function(ownerName, rowsDataArray) {
     let cleanNick = ownerName.trim();
     let templateText = "Привет! Вот твои цели на добор:";
-    
+
     let tableCode = "[table]\n";
-    tableCode += "[**]Враг[||]Тип атаки[||]куда[||]Игрок[||]откуда[||]ссылка[/**]\n";
+    tableCode += "[**]Враг[||]Тип атаки[||]Кол-во[||]куда[||]Игрок[||]откуда[||]ссылка[/**]\n";
 
     rowsDataArray.forEach(item => {
-      let attackUnitBb = getAttackUnitBb(item.noble);
-      let targetBb = buildVillageBbLink(item.toCoord);
-      tableCode += `[*][player]${item.enemy}[/player][|]${attackUnitBb}[|]${targetBb}[|][player]${item.owner}[/player][|][village]${item.fromCoord}[/village][|][url=${item.rallyUrl}]Rally point[/url]\n`;
+      let attackInfo = getAttackTypeAndCountBb(item.noble, item.off);
+      let targetBb = buildVillageBbLink(item.toCoord, item.toName, item.toVillageId);
+      tableCode += `[*][player]${item.enemy}[/player][|]${attackInfo.unitBb}[|]${attackInfo.countBb}[|]${targetBb}[|][player]${item.owner}[/player][|][village]${item.fromCoord}[/village][|][url=${item.rallyUrl}]Rally point[/url]\n`;
     });
     tableCode += "[/table]";
 
@@ -1163,7 +1083,7 @@ javascript:(function(){
         let to = doc.querySelector('input[name="to"]');
         let sub = doc.querySelector('input[name="subject"]');
         let txt = doc.querySelector('textarea[name="text"]');
-        
+
         if(to && sub && txt) {
           to.value = cleanNick;
           sub.value = mailSubject;
@@ -1182,14 +1102,14 @@ javascript:(function(){
     $('#twScanResults > div').each(function(){
       let $block = $(this);
       let enemyChk = $block.find('.enemy-village-chk').first();
-      
+
       if(enemyChk.length && enemyChk.is(':checked')) {
         let $headerBox = $block.find('[data-enemy-name]').first();
         let enemyPlayer = $headerBox.attr('data-enemy-name') || '';
         let villageCoord = $headerBox.attr('data-village-coord') || $block.attr('data-target-coord') || '';
         let villageName = $headerBox.attr('data-village-name') || $block.attr('data-target-name') || '';
         let villageId = $headerBox.attr('data-village-id') || $block.attr('data-target-id') || '';
-        let targetBb = buildVillageBbLink(villageCoord);
+        let targetBb = buildVillageBbLink(villageCoord, villageName, villageId);
 
         $block.find('.own-village-chk').each(function(){
           if($(this).is(':checked')) {
@@ -1197,7 +1117,7 @@ javascript:(function(){
             let ownerName = container.find('label').attr('data-owner') || 'Неизвестно';
             let fromCoord = container.attr('data-vcoord') || '';
             let rallyUrl = container.attr('data-rally-url') || '';
-            
+
             let customOff = container.find('.nearby-off-input').val() || 0;
             let customNoble = container.find('.nearby-noble-input').val() || 0;
 
@@ -1205,9 +1125,9 @@ javascript:(function(){
               playersMap[ownerName] = [];
             }
 
-            let attackUnitBb = getAttackUnitBb(customNoble);
-            let rowLine = `[*][player]${enemyPlayer}[/player][|]${attackUnitBb}[|]${targetBb}[|][player]${ownerName}[/player][|][village]${fromCoord}[/village][|][url=${rallyUrl}]Rally point[/url]`;
-            
+            let attackInfo = getAttackTypeAndCountBb(customNoble, customOff);
+            let rowLine = `[*][player]${enemyPlayer}[/player][|]${attackInfo.unitBb}[|]${attackInfo.countBb}[|]${targetBb}[|][player]${ownerName}[/player][|][village]${fromCoord}[/village][|][url=${rallyUrl}]Rally point[/url]`;
+
             playersMap[ownerName].push({
               textLine: rowLine,
               toCoord: villageCoord,
@@ -1237,9 +1157,9 @@ javascript:(function(){
     Object.keys(playersMap).sort().forEach(owner => {
       plainTextLines.push(`План для игрока: ${owner}`);
       plainTextLines.push(`Привет! Вот твои цели для атак:`);
-      
+
       let rowsDataForMail = [];
-      let tableLinesHtml = "[table]\n[**]Враг[||]Тип атаки[||]куда[||]Игрок[||]откуда[||]ссылка[/**]\n";
+      let tableLinesHtml = "[table]\n[**]Враг[||]Тип атаки[||]Кол-во[||]куда[||]Игрок[||]откуда[||]ссылка[/**]\n";
 
       playersMap[owner].forEach(item => {
         tableLinesHtml += item.textLine + "\n";
@@ -1316,25 +1236,25 @@ javascript:(function(){
     $('#twScanResults > div').each(function(){
       let $block = $(this);
       let enemyChk = $block.find('.enemy-village-chk').first();
-      
+
       if(enemyChk.length && enemyChk.is(':checked')) {
         let targetCoord = $block.attr('data-target-coord');
         let enemyData = window.scannedEnemyData.find(d => d.coord === targetCoord);
-        
+
         if(enemyData) {
           $block.find('.own-village-chk').each(function(){
             if($(this).is(':checked')) {
               let container = $(this).closest('div');
               let friendLabelText = container.find('label').text();
               let matchCoord = friendLabelText.match(coordinateRegex);
-              
+
               if(matchCoord) {
                 let friendCoord = matchCoord[0];
                 let friendName = friendLabelText.split('(')[0].trim().replace(/^\d+\.\s*/, '');
-                
+
                 let ownerMatch = friendLabelText.match(/\(Игрок:\s*([^)]+)\)/);
                 let friendOwner = ownerMatch ? ownerMatch[1] : 'Неизвестно';
-                
+
                 let distMatch = friendLabelText.match(/—\s*<b>([\d.,]+)\s*п\.<\/b>/);
                 let distanceVal = distMatch ? distMatch[1] : '';
 
